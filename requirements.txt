@@ -1,0 +1,6 @@
+langchain-core
+numpy
+langchain-openai
+langchain-text-splitters
+langchain
+pytest  # tests only
