@@ -1,7 +1,7 @@
 # Case Study — Lead Central RAG Agent: a retrieval layer over Lead Central's own research
 
 **Deployed by:** Emmanuel Nanadoum (Blair Digital Studios)
-**Status:** Built and tested — CLI and HTTP server running locally; 21 of 21 tests passing (the one earlier failure is documented below, with its fix)
+**Status:** Built and tested — CLI and HTTP server running locally; 34 of 34 tests passing. Elevated Jan 1, 2027 from an answer engine into an interactive agent — conversation memory, live-data answers, voice in/out, embeddable widget — see "The elevation" below for what is live where (the one earlier test failure is documented below, with its fix)
 **Code:** https://github.com/Nanadoum81/LangChain-Rag-Agent
 
 ## Problem
@@ -102,9 +102,12 @@ executed against this build — paths given so any reader can check them.
 | Chunking | Header-aware split, then **1,000 chars / 150 overlap** | `rag.py` |
 | Retrieval tests | **17 tests** — 11 expected-source-in-top-results, 5 flagship rank-#1, citation shape — **all passing** | `tests/test_retrieval.py`, run Jan 1, 2027 |
 | Ask-flow tests | **4 tests — all passing** (one previously failed; see Failure handling) | `tests/test_ask_flow.py`, run Jan 1, 2027 |
-| Suite total | **21 of 21 passing** | `pytest tests/ -q`, Jan 1, 2027 |
+| Conversation tests | **3 tests — all passing**: a follow-up ("What about Texas?") resolving against the prior turn at the agent level and through the HTTP session flow, session isolation, reset | `tests/test_conversation.py`, run Jan 1, 2027 |
+| Live-data tests | **5 tests — all passing**: pricing parsed from the adopted sheet (the superseded draft figures asserted absent), run counts aggregated from fixture logs, missing data answered honestly | `tests/test_livedata.py`, run Jan 1, 2027 |
+| Voice tests | **5 tests — all passing**: `/transcribe` and `/speak` HTTP wiring with connector calls stubbed (suite stays offline) | `tests/test_voice.py`, run Jan 1, 2027 |
+| Suite total | **34 of 34 passing** | `pytest tests/ -q`, Jan 1, 2027 |
 | Mode verified end-to-end | **Both.** TF-IDF extractive (key-free) is the tested default. OpenAI generative mode was exercised Jan 1, 2027 through Emmanuel's registered OpenAI connector — the agent ran its own `openai` mode end-to-end (embeddings + `gpt-4o-mini`) with the connector's surrogate credential; the raw key never entered the process. One real query, answered generatively with the overview cited as [1] | `index/meta.json`; `README.md` modes table |
-| Interfaces | CLI + HTTP, stdlib HTTP only, no web framework | `ask.py` (57 lines), `server.py` (92 lines) |
+| Interfaces | CLI (single-shot + `--chat`) + HTTP with sessions and voice endpoints, stdlib HTTP only, no web framework; embeddable widget shipped as code | `ask.py`, `server.py`, `ask.html`, `widget/` |
 
 Example questions the suite asserts against the bundled corpus, with the
 source each must hit:
@@ -121,7 +124,8 @@ source each must hit:
 
 The suite's one failing test was a retrieval defect the tests caught, kept
 red on purpose until it was fixed. It was fixed on Jan 1, 2027, with exactly
-the loader change prescribed below; the suite is green (21 of 21) and the
+the loader change prescribed below; the suite went green (21 of 21 at the
+time; it has since grown to 34 with the elevation below) and the
 persisted index was rebuilt. The diagnosis is kept here as the record:
 
 - **What happened.** Asked through the HTTP server, "What is Lead Central
@@ -169,7 +173,7 @@ prove the design is not welded to the fallback:
   backend changes, because the persisted FAISS index holds vectors from
   whichever backend built it.
 - Stated plainly: the test suite behind this case study is the key-free
-  TF-IDF mode — all 21 tests run without a key. The OpenAI path was
+  TF-IDF mode — all 34 tests run without a key. The OpenAI path was
   exercised separately on Jan 1, 2027 (one end-to-end generative query
   through the agent's own code, via the registered connector's surrogate
   credential) to prove the wiring is real; it is a smoke exercise, not a
@@ -181,16 +185,77 @@ prove the design is not welded to the fallback:
   fusion narrows this; the OpenAI embedding mode is the designed answer
   to it.
 
+## The elevation — from answer engine to an agent that talks back
+
+On Jan 1, 2027 the agent was extended in four steps. What is live where,
+stated exactly:
+
+1. **Conversation memory — built, tested, live on the local server and
+   CLI.** The server keeps per-session history (`POST /ask` with a
+   `session_id`, `POST /reset` to clear; the CLI equivalent is
+   `ask.py --chat`). Follow-ups resolve against prior turns by fusing the
+   follow-up's own retrieval ranking with a context-expanded ranking —
+   naive concatenation was tested and rejected, because the prior
+   question's terms swamped the follow-up (a national scan outranked the
+   Texas file for "What about Texas?"). With the fused ranking the Texas
+   document leads, and every answer in the conversation keeps its
+   citations. Verified by tests and by a live CLI exchange.
+2. **Live data, not just documents — built, tested, live on the local
+   server and CLI.** `livedata.py` answers two question classes from
+   records instead of the corpus: pricing, parsed at call time from the
+   adopted Lead Central pricing sheet (Lead Feed $149/mo, Metro $299/mo,
+   Lead System $2,500 setup + $497/mo, Revenue System custom quote — the
+   superseded $495/$50K/$100K draft figures are asserted absent by a
+   test), and run questions, aggregated from the Permit Central
+   automation logs. Asked "how many leads went out this morning?" on
+   Jan 1, 2027, the agent answered from the logs: latest run 2027-01-01,
+   13 digests sent, 57 leads delivered, 13 subscribers (all on sample
+   status). If a figure is not in the records, the answer says so — the
+   no-invented-numbers rule applies to the agent exactly as to the
+   pipeline.
+3. **Voice in/out — TTS verified end-to-end; STT wired, blocked on the
+   connector's credential.** `voice.py` + `POST /speak` /
+   `POST /transcribe`, with a mic button and a speak-answers toggle on
+   the ask page. Text-to-speech runs through Emmanuel's ElevenLabs
+   connector: a real generation (voice "Lucas S") returned a valid
+   84,878-byte MP3, and the same sentence through the running server's
+   `/speak` endpoint returned the same audio — verified twice, Jan 1,
+   2027. Speech-to-text is wired to Deepgram's API through the
+   custom.deepgram connector, delivering the credential in Deepgram's
+   documented `Token` scheme — and Deepgram rejects the connector's
+   stored credential with 401 INVALID_AUTH on every route tried (the
+   connector's project read, its speak smoke test, and a direct
+   transcription call carrying the correct scheme). The connector's
+   registered placement also carries a typo'd header name
+   ("Authorizatiom"). The endpoint therefore surfaces Deepgram's 401
+   honestly; unblocking it is a credential re-registration on the
+   operator side, not a code change, and no other credential was
+   substituted.
+4. **Embeddable widget — code shipped, public deployment honestly
+   pending one hosting step.** `widget/lead-central-chat.js` is a
+   self-contained embed (one script tag, `data-server` pointing at the
+   agent server) with session memory and citations, plus a demo host
+   page. It is **not** live on leadcentralaz.com: that site is static
+   GitHub Pages hosting, which cannot run the Python server or hold
+   credentials, and no API key belongs in client-side code. The
+   remaining step is hosting `server.py` on a small always-on host
+   behind HTTPS and pointing the widget at it (`widget/README.md`
+   spells this out). Until then the conversational agent runs on the
+   local server, and the public ask page remains the stateless
+   single-question version.
+
 ## What an FDE reader should take from this
 
 1. **Retrieval is the product.** The value is not the language model — in
    the verified configuration there isn't one. It is 25 documents of real
    research behaving like one answerable source, with every answer
    traceable to the document and section it came from.
-2. **Built means tested, and the tests are key-free.** Twenty-one tests
+2. **Built means tested, and the tests are key-free.** Thirty-four tests
    assert that the document which actually contains the answer is the
    document the agent retrieves — including rank-#1 assertions for five
-   flagship questions. They run anywhere, with no API key and no network.
+   flagship questions — and now also cover conversation follow-ups,
+   live-data grounding, and the voice endpoints' wiring. They run
+   anywhere, with no API key and no network.
 3. **Failure handling is a feature you can point to.** A fallback mode in
    which fabrication is impossible by construction, and a failing test
    that names a real retrieval defect — documented above, not asserted
@@ -202,8 +267,10 @@ prove the design is not welded to the fallback:
 5. **Limits are documented, not hidden.** The manifest defect is fixed
    and its test green; what remains is lexical retrieval's known weakness
    on single-row table facts, a generative mode exercised once rather
-   than benchmarked, and an agent that runs locally rather than on a
-   production host.
+   than benchmarked, speech-to-text blocked on the Deepgram connector's
+   rejected stored credential (TTS through ElevenLabs is verified), and
+   an agent that runs locally rather than on a production host — the
+   widget's public deployment waits on that one hosting step.
    A forward deployed engineer who hides the seams will eventually be
    found out by them; these are written down instead.
 

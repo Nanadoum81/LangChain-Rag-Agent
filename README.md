@@ -77,6 +77,24 @@ Endpoints: `GET /` (ask page), `GET /health`, `GET /ask?q=…`,
 `POST /ask {"question": "…", "k": 4}`. Answers return
 `{question, mode, answer, sources: [{source, section, score}]}`.
 
+**Conversation memory:** send a `session_id` with `POST /ask` (omit it to
+start a session — the response carries one) and follow-ups resolve against
+prior turns; `POST /reset {"session_id"}` clears a session. The CLI has
+the same memory in-process: `python ask.py --chat`.
+
+**Live data:** pricing questions are answered from the adopted pricing
+sheet and run questions ("how many leads went out this morning?") from
+the Permit Central automation logs — see `livedata.py`. Those answers
+carry `mode: "live-data"` and name their record source and date.
+
+**Voice:** `POST /transcribe {"audio_base64"}` (Deepgram, via the
+custom.deepgram connector) and `POST /speak {"text"}` (ElevenLabs, via
+the elevenlabs connector); the ask page has a mic button and a
+speak-answers toggle. As of Jan 1, 2027 the Deepgram connector's stored
+credential is rejected by Deepgram (401), so transcription surfaces that
+error until the connection is re-registered; TTS is verified end-to-end.
+See `voice.py` and CASE-STUDY.md.
+
 ### Enable the LLM mode
 
 ```bash
@@ -104,7 +122,7 @@ these):
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest tests/ -q     # 21 tests, all key-free
+.venv/bin/python -m pytest tests/ -q     # 34 tests, all key-free
 ```
 
 - `tests/test_retrieval.py` — 11 natural questions; the document that
@@ -113,6 +131,14 @@ these):
   checks).
 - `tests/test_ask_flow.py` — mode selection without a key, the extractive
   ask flow end to end, and the HTTP server (`/health`, `/ask`, ask page).
+- `tests/test_conversation.py` — multi-turn sessions: a follow-up
+  ("What about Texas?") resolving against the prior turn, at the agent
+  level and through the HTTP session flow.
+- `tests/test_livedata.py` — pricing parsed from the adopted sheet
+  (never the superseded draft figures) and run counts aggregated from
+  fixture automation logs; missing data answers honestly.
+- `tests/test_voice.py` — the `/transcribe` and `/speak` HTTP wiring
+  with connector calls stubbed, so the suite stays offline.
 
 ## Known limitation
 
@@ -127,9 +153,13 @@ job is citing what it actually found.
 
 ```
 rag.py        the pipeline: load/chunk/embed/store/retrieve/answer
-ask.py        CLI
-server.py     HTTP server (/ask API + ask page)
-ask.html      the ask page
+livedata.py   live answers: adopted pricing sheet + automation run logs
+voice.py      Deepgram STT / ElevenLabs TTS via Emmanuel's connectors
+ask.py        CLI (single-shot + --chat conversation mode)
+server.py     HTTP server (/ask API + sessions + voice + ask page)
+ask.html      the ask page (conversation memory, mic, spoken answers)
+widget/       embeddable chat widget (code; needs the server hosted —
+              see widget/README.md)
 corpus/       Lead Central's documents (sanitized: no pricing,
               credentials, personal data, or lead records — see SOURCES.md)
 tests/        pytest suite (key-free)

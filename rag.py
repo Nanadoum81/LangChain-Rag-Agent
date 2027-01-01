@@ -277,17 +277,10 @@ class LeadCentralRAG:
             self._bm25 = BM25Retriever.from_documents(self._chunks)
         return self._bm25
 
-    def retrieve(self, question: str, k: int = DEFAULT_K) -> list[dict]:
-        """Return the top-k chunks for a question, with citation metadata.
-
-        Ranking = Reciprocal Rank Fusion of the FAISS vector ranking and a
-        BM25 keyword ranking. The reported score is the vector cosine
-        similarity (FAISS returns squared L2; both embedding modes are
-        unit-norm, so cosine = 1 - dist/2).
-        """
-        self.ensure_index()
-        pool = max(k * 3, 10)
-
+    def _fused_ranking(self, question: str, pool: int) -> list[tuple[str, Document, float]]:
+        """One hybrid ranking for a query: RRF of the FAISS vector ranking
+        and the BM25 keyword ranking. Returns (chunk_text, doc, vec_cosine)
+        triples in fused order."""
         vec_scores: dict[str, float] = {}
         vec_docs: dict[str, Document] = {}
         for doc, dist in self.store.similarity_search_with_score(question, k=pool):
@@ -312,30 +305,85 @@ class LeadCentralRAG:
             )
             ordered.setdefault(doc.page_content, doc)
 
-        top = sorted(fused, key=lambda key: fused[key], reverse=True)[:k]
+        keys = sorted(fused, key=lambda key: fused[key], reverse=True)
+        return [(key, ordered[key], vec_scores.get(key, 0.0)) for key in keys]
+
+    def retrieve(
+        self,
+        question: str,
+        k: int = DEFAULT_K,
+        history: list[dict] | None = None,
+    ) -> list[dict]:
+        """Return the top-k chunks for a question, with citation metadata.
+
+        Ranking = Reciprocal Rank Fusion of the FAISS vector ranking and a
+        BM25 keyword ranking. The reported score is the vector cosine
+        similarity (FAISS returns squared L2; both embedding modes are
+        unit-norm, so cosine = 1 - dist/2).
+
+        With conversation history, a follow-up ("What about Texas?" after a
+        permit-feed question) is resolved against the prior turn: the
+        ranking for the follow-up alone is RRF-merged with the ranking for
+        the context-expanded query (previous question + follow-up). The
+        follow-up's own ranking leads the merge, so the new subject wins
+        while prior-topic documents stay in reach — plain concatenation
+        alone would let the earlier, longer question swamp the follow-up.
+        """
+        self.ensure_index()
+        pool = max(k * 3, 10)
+
+        rankings = [self._fused_ranking(question, pool)]
+        if history:
+            prev_q = str(history[-1].get("question", "")).strip()
+            if prev_q and prev_q != question:
+                rankings.append(self._fused_ranking(f"{prev_q} {question}", pool))
+
+        if len(rankings) == 1:
+            top = rankings[0][:k]
+            merged: list[tuple[str, Document, float]] = top
+        else:
+            fused: dict[str, float] = {}
+            by_key: dict[str, tuple[str, Document, float]] = {}
+            for ranking in rankings:
+                for rank, (key, doc, score) in enumerate(ranking):
+                    fused[key] = fused.get(key, 0.0) + 1.0 / (60 + rank)
+                    # Prefer the primary (follow-up) ranking's entry/score.
+                    by_key.setdefault(key, (key, doc, score))
+            keys = sorted(fused, key=lambda key: fused[key], reverse=True)[:k]
+            merged = [by_key[key] for key in keys]
+
         hits = []
-        for key in top:
-            doc = ordered[key]
+        for key, doc, score in merged:
             hits.append(
                 {
                     "source": doc.metadata.get("source", "unknown"),
                     "section": doc.metadata.get("section", ""),
-                    "score": round(vec_scores.get(key, 0.0), 4),
+                    "score": round(score, 4),
                     "text": doc.page_content,
                 }
             )
         return hits
 
     # -- answering ----------------------------------------------------------
-    def ask(self, question: str, k: int = DEFAULT_K) -> dict:
+    def ask(
+        self,
+        question: str,
+        k: int = DEFAULT_K,
+        history: list[dict] | None = None,
+    ) -> dict:
         """Answer a question from the corpus.
 
         Generative mode (OpenAI configured): an LLM writes the answer using
         ONLY the retrieved passages and cites them as [1], [2], ...
         Extractive mode (no key): the top passages are returned verbatim with
         citations. No text is generated, so no answer can be fabricated.
+
+        `history` is the prior conversation as [{"question":..., "answer":...}]
+        turns, oldest first. It resolves follow-ups against the prior turn
+        (see retrieve()) and is shown to the LLM in generative mode. Every
+        answer still carries its own citations for this turn's passages.
         """
-        hits = self.retrieve(question, k=k)
+        hits = self.retrieve(question, k=k, history=history)
         sources = [
             {"source": h["source"], "section": h["section"], "score": h["score"]}
             for h in hits
@@ -349,7 +397,7 @@ class LeadCentralRAG:
             }
 
         if self.mode == "openai":
-            answer = self._generate(question, hits)
+            answer = self._generate(question, hits, history=history)
             mode = "generative"
         else:
             lines = [
@@ -364,7 +412,12 @@ class LeadCentralRAG:
 
         return {"question": question, "mode": mode, "answer": answer, "sources": sources}
 
-    def _generate(self, question: str, hits: list[dict]) -> str:
+    def _generate(
+        self,
+        question: str,
+        hits: list[dict],
+        history: list[dict] | None = None,
+    ) -> str:
         from langchain_openai import ChatOpenAI
 
         context_blocks = []
@@ -373,6 +426,22 @@ class LeadCentralRAG:
             context_blocks.append(f"[{i}] Source: {cite}\n{h['text']}")
         context = "\n\n".join(context_blocks)
 
+        history_block = ""
+        if history:
+            turns = []
+            for turn in history[-6:]:
+                turns.append(
+                    f"User: {turn.get('question', '')}\n"
+                    f"Assistant: {turn.get('answer', '')}"
+                )
+            history_block = (
+                "Conversation so far (the current question may refer back "
+                "to it — resolve references like 'there' or 'what about X' "
+                "against it, but cite ONLY the context passages below):\n"
+                + "\n\n".join(turns)
+                + "\n\n"
+            )
+
         prompt = (
             "You are the Lead Central research assistant. Answer the question "
             "using ONLY the context passages below, which come from Lead "
@@ -380,6 +449,7 @@ class LeadCentralRAG:
             "their bracket numbers, e.g. [1]. If the context does not "
             "contain the answer, say so plainly — do not invent facts, "
             "feed counts, or coverage claims.\n\n"
+            f"{history_block}"
             f"Context:\n{context}\n\nQuestion: {question}\n\nAnswer:"
         )
         llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)

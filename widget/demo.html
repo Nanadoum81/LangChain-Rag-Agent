@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Widget demo — a host page</title>
+<style>
+  body{font:16px/1.6 system-ui,sans-serif;max-width:720px;margin:60px auto;padding:0 20px;color:#1a1a1a}
+  code{background:#f4f2ec;padding:2px 6px;border-radius:4px}
+</style>
+</head>
+<body>
+<h1>A host page (stand-in for leadcentralaz.com)</h1>
+<p>This page exists only to prove the embed: the chat bubble in the
+bottom-right corner is the Lead Central widget, loaded with one script
+tag. Start the agent server (<code>python server.py</code> in this repo),
+then ask it something — try a follow-up like “What about Texas?” after a
+first question, or “How many leads went out this morning?”.</p>
+<p>The widget points at <code>http://localhost:8000</code> in this demo.
+For production it must point at wherever the agent server is hosted —
+see <code>widget/README.md</code> for the one remaining hosting step.</p>
+
+<script src="./lead-central-chat.js" data-server="http://localhost:8000"></script>
+</body>
+</html>
