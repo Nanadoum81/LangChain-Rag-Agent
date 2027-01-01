@@ -108,6 +108,13 @@ def load_and_chunk(corpus_dir: Path = DEFAULT_CORPUS_DIR) -> list[Document]:
     for path in sorted(corpus_dir.iterdir()):
         if path.suffix.lower() not in {".md", ".txt"}:
             continue
+        # SOURCES.md is the corpus manifest — a catalog ABOUT the documents,
+        # not a knowledge document. Indexed, its chunk ("what Lead Central
+        # is and the businesses under it", describing the overview file)
+        # outranks the overview itself on both TF-IDF and BM25 for exactly
+        # that question. Manifests are metadata, never citable sources.
+        if path.name == "SOURCES.md":
+            continue
         text = path.read_text(encoding="utf-8", errors="replace")
         if path.suffix.lower() == ".md":
             docs = header_splitter.split_text(text)
