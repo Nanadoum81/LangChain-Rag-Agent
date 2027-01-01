@@ -1,6 +1,9 @@
-langchain-core
-numpy
-langchain-openai
-langchain-text-splitters
-langchain
-pytest  # tests only
+langchain==1.7.1
+langchain-community==0.4.2
+langchain-openai==1.8.11
+langchain-text-splitters==1.2.0
+faiss-cpu==1.16.1
+scikit-learn==1.10.0
+rank-bm25==0.2.2
+numpy>=2.0
+pytest>=8.0

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lead Central — Ask the Feed Research</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 760px; padding: 0 1rem; background: #0b1f3a; color: #f2f4f8; }
+  h1 { font-size: 1.4rem; } h1 span { color: #d4a017; }
+  form { display: flex; gap: .5rem; }
+  input[type=text] { flex: 1; padding: .6rem; border-radius: 6px; border: 1px solid #35507a; background: #12294d; color: inherit; }
+  button { padding: .6rem 1rem; border: 0; border-radius: 6px; background: #d4a017; color: #0b1f3a; font-weight: 600; cursor: pointer; }
+  #mode { color: #9db4d4; font-size: .85rem; margin-top: .5rem; }
+  #answer { white-space: pre-wrap; background: #12294d; border: 1px solid #35507a; border-radius: 8px; padding: 1rem; margin-top: 1rem; display: none; }
+  #sources { margin-top: 1rem; font-size: .9rem; color: #c8d5ea; }
+</style>
+</head>
+<body>
+<h1>Lead Central <span>— Ask the Feed Research</span></h1>
+<form id="ask-form">
+  <input type="text" id="q" placeholder="e.g. Which states have no public permit feed?" required>
+  <button type="submit">Ask</button>
+</form>
+<div id="mode"></div>
+<div id="answer"></div>
+<div id="sources"></div>
+<script>
+const form = document.getElementById('ask-form');
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const q = document.getElementById('q').value;
+  const answerEl = document.getElementById('answer');
+  const sourcesEl = document.getElementById('sources');
+  answerEl.style.display = 'block';
+  answerEl.textContent = 'Searching the corpus…';
+  sourcesEl.innerHTML = '';
+  const res = await fetch('/ask', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({question: q, k: 4})
+  });
+  const data = await res.json();
+  document.getElementById('mode').textContent = 'Mode: ' + data.mode;
+  answerEl.textContent = data.answer;
+  if (data.sources && data.sources.length) {
+    sourcesEl.innerHTML = '<strong>Sources</strong><br>' + data.sources.map((s, i) =>
+      `[${i+1}] ${s.source}${s.section ? ' — ' + s.section : ''} (score ${s.score})`
+    ).join('<br>');
+  }
+});
+</script>
+</body>
+</html>
